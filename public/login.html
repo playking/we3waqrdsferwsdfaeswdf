@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Login</title>
+    <link rel="stylesheet" href="auth.css">
+</head>
+<body>
+
+<div >
+    <h2>Login</h2>
+
+    <div id="error" class="error"></div>
+
+    <input id="user" placeholder="Username">
+    <input id="pass" type="password" placeholder="Password">
+
+    <button class="footer-btn" onclick="login()">Login</button>
+</div>
+
+<script>
+async function login() {
+    const res = await fetch('/login', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            username: document.getElementById('user').value,
+            password: document.getElementById('pass').value
+        })
+    });
+
+    if (res.ok) {
+        window.location = "/";
+    } else {
+        document.getElementById("error").innerText = "Неверный логин или пароль";
+    }
+}
+
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") login();
+});
+</script>
+
+</body>
+</html>

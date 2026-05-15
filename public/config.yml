@@ -1,0 +1,115 @@
+accel-ansible:
+  dependencies:
+    nginx:
+      enabled: true
+      test:
+        http:
+          path: /
+          port: 81
+    node:
+      enabled: true
+      test:
+        custom:
+          cmd: echo CUSTOM_CHECK_OK
+          expect: CUSTOM_CHECK_OK
+        http:
+          path: /
+          port: 3000
+          scheme: http
+        systemd:
+          service: nodejs
+    php:
+      enabled: true
+      test:
+        systemd:
+          service: php8.3-fpm
+    psql:
+      enabled: true
+      test:
+        port:
+          port: 5432
+        tcp:
+          port: 5432
+  host: 192.168.1.2
+  path: /home/egorka/dashboard/example/ansible
+  ssh_pass: 123123
+  ssh_user: egor
+  type: ansible
+accel-docker:
+  dependencies:
+    docker-dind:
+      enabled: false
+    nginx:
+      enabled: false
+      port: default
+      test:
+        path: /
+        port: 8080
+        type: http
+    node:
+      enabled: false
+      port: default
+    psql:
+      enabled: false
+      port: default
+      test:
+        port: 5050
+        type: tcp
+  host: localhost
+  monitoring:
+    enabled: false
+  path: /home/egorka/dashboard/example/docker/accel/accelerator
+  type: docker
+accqqqqqel-docker:
+  dependencies:
+    docker-diqqnd:
+      enabled: true
+    ngiqnx:
+      enabled: true
+      test:
+        path: /
+        port: 8080
+        type: http
+    node:
+      enabled: true
+      test:
+        port: 3000
+        type: http
+    psqql:
+      enabled: true
+      test:
+        port: 5432
+        type: tcp
+  host: egor@192.168.1.12
+  monitoring:
+    enabled: false
+  path: /home/egorka/expr/example/docker/accel
+  type: docker
+qqqq:
+  dependencies:
+    aaa:
+      enabled: false
+    bbb:
+      enabled: false
+    ccc:
+      enabled: false
+  gitlab_url: такой гитлаб
+  type: ansible-pull
+  ветка: такая ветка
+test_ansible:
+  dependencies:
+    nginx:
+      enabled: true
+      test:
+        path: /
+        port: 80
+        type: http
+  host: 192.168.1.12
+  type: ansible
+test_dashboard:
+  dependencies:
+    hello:
+      enabled: false
+  git_url: https://vgit.mirea.ru/egtarasov/test_dashboard.git
+  path: /home/egorka/test1111/test_dashboard
+  type: docker

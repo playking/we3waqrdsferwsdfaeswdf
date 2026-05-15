@@ -1,0 +1,1266 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <title>вкл/выкл штучка</title>
+  <script src="https://cdn.jsdelivr.net/npm/js-yaml@4.1.0/dist/js-yaml.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.min.js"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="api-command-container">
+      <input type="text" id="apiCommandInput" class="api-command-input" placeholder="Введите ссылку..." value="https://vgit.mirea.ru/egtarasov/test_dashboard.git">
+      <button id="apiCommandButton" class="footer-btn1">Выполнить</button>
+      <button id="auditButton" class="footer-btn1">Аудит</button>
+  </div>
+
+  <script>
+    document.getElementById('auditButton').addEventListener('click', async () => {
+  const logWindow = window.open('', '_blank');
+
+  if (!logWindow) {
+    alert('Разреши popup');
+    return;
+  }
+
+  logWindow.document.write('<h2>Аудит-лог</h2><p>Загрузка...</p>');
+
+  try {
+    const response = await fetch('/api/audit/logs');
+    if (!response.ok) throw new Error('Ошибка получения аудита');
+
+    const logs = await response.json();
+
+    let html = `<h2>Аудит-лог</h2>
+    <div style="font-family: monospace;">`;
+
+    logs.reverse().forEach(log => {
+      html += `
+        <div style="
+          border-bottom:1px solid #ccc;
+          padding:6px;
+          margin-bottom:4px;
+        ">
+          <b>${log.timestamp}</b>
+          | ${log.project}
+          | ${log.action}
+          | <span style="color:${log.status === 'error' ? 'red' : 'green'}">
+              ${log.status}
+            </span>
+          <br>
+          <small>${log.message}</small>
+          <br>
+          <small>services: ${log.services?.join(', ')}</small>
+          <br>
+          <small>ip: ${log.client_ip}</small>
+        </div>
+      `;
+    });
+
+    html += `</div>`;
+
+    logWindow.document.body.innerHTML = html;
+
+  } catch (e) {
+    logWindow.document.body.innerHTML = `
+      <h2>Аудит-лог</h2>
+      <p style="color:red;">Ошибка: ${e.message}</p>
+    `;
+  }
+});
+document.addEventListener('DOMContentLoaded', () => {
+  const closeBtn = document.getElementById('gitTokenClose');
+  const modal = document.getElementById('gitTokenModal');
+
+  if (closeBtn && modal) {
+    closeBtn.addEventListener('click', () => {
+      modal.classList.add('hidden');
+    });
+  }
+});
+
+document.getElementById('apiCommandButton').addEventListener('click', async function () {
+
+    const giturl = document.getElementById('apiCommandInput').value.trim();
+
+    if (!giturl) {
+        alert('Введите ссылку');
+        return;
+    }
+
+    const isPrivate = confirm('Приватный репозиторий?');
+
+    let token = '';
+
+    if (isPrivate) {
+
+        document.getElementById('gitTokenModal')
+            .classList.remove('hidden');
+
+        document.getElementById('gitTokenSubmit').onclick = async () => {
+
+            token = document.getElementById('gitTokenInput').value.trim();
+
+            if (!token) {
+                alert('Введите token');
+                return;
+            }
+
+            document.getElementById('gitTokenModal')
+                .classList.add('hidden');
+
+            sendGitRequest(giturl, token, true);
+        };
+
+    } else {
+
+        sendGitRequest(giturl, '', false);
+
+    }
+
+});
+  async function sendGitRequest(giturl, token, isPrivate) {
+
+    try {
+
+        const response = await fetch('/api/git/run/', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+            },
+
+            body: JSON.stringify({
+                url: giturl,
+                token: token,
+                private: isPrivate
+            })
+
+        });
+
+        if (!response.ok) {
+            throw new Error('Ошибка сервера');
+        }
+
+        const data = await response.json();
+
+        console.log(data);
+
+        alert('Репозиторий отправлен');
+
+        window.location.reload();
+
+    } catch (error) {
+
+        console.error(error);
+
+        alert('Ошибка отправки');
+
+    }
+
+}
+  </script>
+
+  <!-- <h1>Дашборд</h1> -->
+  <div id="dashboard">Загрузка...</div>
+  
+  <script>
+    let config = {};
+    let socket;
+
+    function connectWebSocket() {
+      const wsProtocol = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+      const wsUrl = wsProtocol + window.location.host;
+      
+      socket = io(wsUrl);
+
+      socket.on('connect', () => {
+        console.log('WebSocket connected');
+      });
+
+      socket.on('status_update', (data) => {
+        console.log('Status update received:', data);
+        updateProjectStatus(data.project, data.running_services, data.drop_services );
+      });
+
+      socket.on('disconnect', () => {
+        console.log('WebSocket disconnected');
+        setTimeout(connectWebSocket, 5000);
+      });
+      
+    }
+
+    function updateProjectStatus(projectName, runningServices,  dropServices) {
+      const projectElements = document.querySelectorAll('.block');
+      
+      projectElements.forEach(projectElement => {
+        const titleElement = projectElement.querySelector('strong');
+        if (titleElement && titleElement.textContent === projectName) {
+          projectElement.querySelectorAll('.status-indicator').forEach(indicator => {
+            const serviceName = indicator.nextElementSibling.textContent.trim();
+            if (runningServices.includes(serviceName)) {
+              indicator.className = 'status-indicator status-running';
+              indicator.title = 'работает';
+            } else if (dropServices.includes(serviceName)) {
+              indicator.className = 'status-indicator status-failed';
+              indicator.title = 'что то сломалось';
+            } else {
+              indicator.className = 'status-indicator status-stopped';
+              indicator.title = 'остановлен';
+            }
+          });
+        }
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      connectWebSocket();
+      // loadConfig();
+    });
+    document.addEventListener("visibilitychange", () => {
+
+      if (!socket || !socket.connected) return;
+
+      if (document.hidden) {
+        console.log("Tab inactive");
+        socket.emit("tab_inactive");
+      } else {
+        console.log("Tab active");
+        socket.emit("tab_active");
+      }
+
+    });
+
+    async function saveConfig() {
+      try {
+        const response = await fetch('/api/config', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(config)
+        });
+        
+        if (!response.ok) {
+          throw new Error('Ошибка сохранения');
+        }
+      } catch (err) {
+        console.error('Ошибка сохранения:', err);
+        alert('Не удалось сохранить изменения');
+      }
+    }
+    
+    async function saveProjectConfig(projectName, projectData) {
+      try {
+        const response = await fetch(`/api/config/${projectName}`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(projectData)
+        });
+        
+        if (!response.ok) {
+          throw new Error('Ошибка сохранения');
+        }
+        return true;
+      } catch (err) {
+        console.error('Ошибка сохранения:', err);
+        alert('Не удалось сохранить изменения');
+        return false;
+      }
+    }
+
+    async function checkDockerStatus(projectName) {
+      try {
+        const response = await fetch(`/api/docker/status/${projectName}`);
+        if (!response.ok) throw new Error('Не удалось проверить статус');
+        const data = await response.json();
+        return data.running_services || [];
+      } catch (err) {
+        console.error('Ошибка проверки статуса Docker:', err);
+        return [];
+      }
+    }
+
+    function showDryRun(text) {
+      document.getElementById('dryrunOutput').textContent = text;
+      document.getElementById('dryrunModal').classList.remove('hidden');
+    }
+
+    function closeDryRun() {
+      document.getElementById('dryrunModal').classList.add('hidden');
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+
+      const closeBtn = document.getElementById('dryrunClose');
+      const modal = document.getElementById('dryrunModal');
+
+      if (closeBtn) {
+        closeBtn.addEventListener('click', closeDryRun);
+      }
+
+      if (modal) {
+        modal.addEventListener('click', (e) => {
+          if (e.target.id === 'dryrunModal') {
+            closeDryRun();
+          }
+        });
+      }
+
+    });
+
+
+
+    async function loadConfig() {
+      try {
+        const res = await fetch('/api/config');
+        const txt = await res.text();
+        config = jsyaml.load(txt);
+        render();
+      } catch (err) {
+        document.getElementById('dashboard').textContent = 'Ошибка загрузки конфигурации';
+        console.error(err);
+      }
+    }
+
+    async function render() {
+      const container = document.getElementById('dashboard');
+      container.innerHTML = '';
+
+      for (const [projectName, projectData] of Object.entries(config)) {
+        const projectDiv = document.createElement('div');
+        projectDiv.className = 'block';
+
+        const deps = projectData.dependencies || {};
+        const anyOn = Object.values(deps).some(d => d.enabled);
+
+        let runningServices = [];
+        // if (projectData.type === 'docker') {
+        //   runningServices = await checkDockerStatus(projectName);
+        // }
+
+        const header = document.createElement('div');
+        header.className = 'flex';
+        
+        const titleContainer = document.createElement('div');
+        titleContainer.style.display = 'flex';
+        titleContainer.style.alignItems = 'center';
+        titleContainer.style.gap = '8px';
+        
+        const projectTitle = document.createElement('strong');
+        projectTitle.textContent = projectName;
+        
+        const projectType = document.createElement('span');
+        projectType.textContent = `(${projectData.type || 'docker'})`;
+        projectType.style.color = '#888';
+        projectType.style.fontSize = '0.8em';
+        
+        titleContainer.appendChild(projectTitle);
+        titleContainer.appendChild(projectType);
+        
+        header.appendChild(titleContainer);
+
+        if (projectData.type === 'docker') {
+          const monitoringSwitch = document.createElement('input');
+          monitoringSwitch.type = 'checkbox';
+          monitoringSwitch.className = 'monitoring-switch';
+          monitoringSwitch.title = 'Мониторинг';
+
+          monitoringSwitch.checked = projectData.monitoring?.enabled || false;
+
+          monitoringSwitch.addEventListener('change', async () => {
+            try {
+              const res = await fetch(`/api/monitoring/toggle/${projectName}`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  enabled: monitoringSwitch.checked
+                })
+              });
+
+              if (!res.ok) {
+                throw new Error('Ошибка переключения');
+              }
+
+              if (!monitoringSwitch.checked) {
+                projectDiv
+                  .querySelectorAll('.status-indicator')
+                  .forEach(indicator => {
+                    indicator.className =
+                      'status-indicator status-stopped';
+                    indicator.title = 'мониторинг выключен';
+
+                  });
+              }
+            } catch (e) {
+              alert('Ошибка: ' + e.message);
+              monitoringSwitch.checked =
+                !monitoringSwitch.checked;
+            }
+          });
+
+          header.appendChild(monitoringSwitch);
+        }
+
+        const mainSwitch = document.createElement('input');
+        mainSwitch.type = 'checkbox';
+        mainSwitch.className = 'switch';
+        mainSwitch.checked = anyOn;
+        
+        mainSwitch.addEventListener('change', () => {
+
+        Object.keys(deps).forEach(service => {
+          config[projectName].dependencies[service].enabled = mainSwitch.checked;
+        });
+
+        projectDiv
+          .querySelectorAll('.services input[type="checkbox"]')
+          .forEach(cb => {
+            cb.checked = mainSwitch.checked;
+          });
+
+      });
+
+        header.appendChild(mainSwitch);
+        projectDiv.appendChild(header);
+
+        const servicesDiv = document.createElement('div');
+        servicesDiv.className = 'services';
+
+        for (const [depName, depData] of Object.entries(deps)) {
+          const line = document.createElement('div');
+          line.className = 'flex';
+
+          const labelContainer = document.createElement('div');
+          labelContainer.style.display = 'flex';
+          labelContainer.style.alignItems = 'center';
+          labelContainer.style.gap = '2px';
+
+          const statusIndicator = document.createElement('div');
+          if (projectData.type === 'docker') {
+            statusIndicator.className = 'status-indicator status-stopped';
+          }
+
+          const label = document.createElement('span');
+          label.textContent = depName;
+
+          labelContainer.appendChild(statusIndicator);
+          labelContainer.appendChild(label);
+
+          if (depData.hasOwnProperty('port')) {
+
+            const portInput = document.createElement('input');
+            portInput.type = 'number';
+            portInput.min = '0'; 
+            portInput.style.width = '70px';
+            portInput.style.marginLeft = '6px';
+
+            portInput.placeholder = 'default';
+
+            portInput.value =
+              depData.port === 'default' || depData.port === 0 ? '' : depData.port;
+
+            portInput.addEventListener('input', () => {
+              let val = portInput.value.trim();
+
+              if (val === '' || val === '0') {
+                config[projectName].dependencies[depName].port = 'default';
+                portInput.value = ''; 
+              } else {
+                config[projectName].dependencies[depName].port = Number(val);
+              }
+            });
+
+            labelContainer.appendChild(portInput);
+          }
+
+          const cb = document.createElement('input');
+          cb.type = 'checkbox';
+          cb.className = 'switch';
+          cb.checked = depData.enabled;
+          
+          cb.addEventListener('change', () => {
+            config[projectName].dependencies[depName].enabled = cb.checked;
+            const currentMainSwitch = projectDiv.querySelector('.switch[type="checkbox"]');
+            const anyServiceOn = Object.values(config[projectName].dependencies).some(d => d.enabled);
+            currentMainSwitch.checked = anyServiceOn;
+          });
+
+          line.appendChild(labelContainer);
+          line.appendChild(cb);
+          servicesDiv.appendChild(line);
+        }
+
+        projectDiv.appendChild(servicesDiv);
+
+        const btn_ansible_pull = document.createElement('button');
+        btn_ansible_pull.className = 'footer-btn';
+        btn_ansible_pull.textContent = 'Ansible Pull';
+
+        btn_ansible_pull.addEventListener('click', () => {
+          const enabled = Object.entries(deps)
+            .filter(([_, d]) => d.enabled)
+            .map(([name]) => name);
+
+          if (!enabled.length) {
+            alert(`"${projectName}": нет выбранных сервисов`);
+            return;
+          }
+
+          const projectConfig = config[projectName] || {};
+          const playbookName = projectName;
+          const servicesList = enabled.join(',');
+
+          const gitlabUrl = projectConfig.gitlab_url || '<URL_репозитория>';
+          const branch = projectConfig['ветка'] || '<ветка>';
+
+          const command = `ansible-pull -U ${gitlabUrl} -C ${branch} -i <inventory_file> playbook.yml --extra-vars "services=${servicesList}"`;
+
+          alert(`Команда для выполнения:\n\n${command}\n\nСкопируйте и выполните вручную`);
+        });
+
+        const btn_dryrun = document.createElement('button');
+        btn_dryrun.className = 'footer-btn';
+        btn_dryrun.textContent = 'dry-run';
+        btn_dryrun.style.backgroundColor = '#607D8B'; // серо-синяя
+
+        btn_dryrun.addEventListener('click', async () => {
+
+          const enabled = Object.entries(deps)
+            .filter(([_, d]) => d.enabled)
+            .map(([name]) => name);
+
+          if (!enabled.length) {
+            alert('Нет выбранных сервисов');
+            return;
+          }
+
+          btn_dryrun.textContent = '⏳ Планирую...';
+          btn_dryrun.disabled = true;
+
+          try {
+            const response = await fetch(`/api/docker/dry-run/${projectName}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ services: enabled })
+            });
+
+            if (!response.ok) {
+              throw new Error('Ошибка dry-run');
+            }
+
+            const data = await response.json();
+
+            let msg = `====== DOCKER DRY RUN ======\n\n`;
+
+            msg += `Project: ${projectName}\n`;
+            msg += `Docker daemon: ${data.docker_daemon ? 'OK' : 'DOWN'}\n`;
+            msg += `Docker version: ${data.docker_version}\n`;
+            msg += `Disk free: ${data.disk_free}\n\n`;
+
+            msg += data.compose_valid
+              ? '✅ Compose валиден\n\n'
+              : '❌ Compose НЕ валиден\n\n';
+
+
+            for (const [srv, plan] of Object.entries(data.services)) {
+
+              msg += `📦 ${srv}\n`;
+
+              msg += plan.already_running
+                ? '   • Уже запущен\n'
+                : '   • Будет запущен\n';
+
+              msg += plan.container_exists
+                ? '   • Контейнер существует\n'
+                : '   • Контейнер будет создан\n';
+
+              msg += plan.image_exists
+                ? '   • Image уже есть\n'
+                : '   • Image будет pull/build\n';
+
+              if (plan.port_conflict) {
+                msg += '   ⚠️ Конфликт порта\n';
+              }
+
+              if (plan.dependencies?.length) {
+                msg += `   • Зависит от: ${plan.dependencies.join(', ')}\n`;
+              }
+
+              if (plan.missing_dependencies?.length) {
+                msg += `   • Будут автоматически подняты:  ${plan.missing_dependencies.join(', ')}\n`;
+              }
+
+              msg += `   • Restart policy: ${plan.restart_policy}\n`;
+              msg += `   • ENV: ${plan.env_loaded ? 'loaded' : 'not loaded'}\n`;
+
+              msg += '\n';
+            }
+
+
+            showDryRun(msg);
+
+          } catch (e) {
+            alert('Ошибка dry-run: ' + e.message);
+          } finally {
+            btn_dryrun.textContent = 'dry-run';
+            btn_dryrun.disabled = false;
+          }
+        });
+
+        const btn_ansible_dryrun = document.createElement('button');
+        btn_ansible_dryrun.className = 'footer-btn';
+        btn_ansible_dryrun.textContent = 'ansible dry-run';
+        btn_ansible_dryrun.style.backgroundColor = '#795548'; // коричнево-серый
+
+        btn_ansible_dryrun.addEventListener('click', async () => {
+          const enabled = Object.entries(deps)
+            .filter(([_, d]) => d.enabled)
+            .map(([name]) => name);
+
+          if (!enabled.length) {
+            alert('Нет выбранных сервисов');
+            return;
+          }
+
+          btn_ansible_dryrun.textContent = '⏳ Планирование...';
+          btn_ansible_dryrun.disabled = true;
+
+          try {
+            const res = await fetch(`/api/ansible/dry-run/${projectName}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ services: enabled })
+            });
+
+            let payload;
+            try {
+              payload = await res.json();
+            } catch {
+              throw new Error('Некорректный ответ сервера');
+            }
+
+            if (!res.ok) {
+              throw new Error(payload.error || 'Ошибка Ansible dry-run');
+            }
+
+            let msg = `====== ANSIBLE DRY RUN ======\n\n`;
+            msg += `Project: ${payload.project || projectName}\n`;
+            if (payload.host) msg += `Host: ${payload.host}\n`;
+            msg += `Services: ${enabled.join(', ')}\n`;
+            msg += `Time: ${new Date().toLocaleString()}\n\n`;
+
+            if (payload.prechecks) {
+              msg += `📋 PRE-CHECKS\n`;
+              for (const [k, v] of Object.entries(payload.prechecks)) {
+                msg += `  • ${k}: ${v}\n`;
+              }
+              msg += `\n`;
+            }
+
+            if (payload.services) {
+              msg += `🛠 SERVICES\n`;
+              for (const [svc, info] of Object.entries(payload.services)) {
+                msg += `• ${svc}:\n`;
+                msg += `    ✅ Will run: ${info.will_run}\n`;
+                msg += `    ⚠️ Changes expected: ${info.changes_expected}\n`;
+                if (info.tasks.length) {
+                  msg += `    📋 Tasks:\n`;
+                  info.tasks.forEach((t, i) => {
+                    msg += `      ${i + 1}. ${t}\n`;
+                  });
+                }
+                if (info.errors.length) {
+                  msg += `    ❌ Errors:\n`;
+                  info.errors.forEach((e, i) => {
+                    msg += `      ${i + 1}. ${e}\n`;
+                  });
+                }
+                msg += `\n`;
+              }
+            }
+
+            msg += `⚠️ Изменения НЕ применялись (dry-run)\n`;
+
+            showDryRun(msg);
+
+          } catch (e) {
+            alert('Ошибка Ansible dry-run: ' + e.message);
+          } finally {
+            btn_ansible_dryrun.textContent = 'ansible dry-run';
+            btn_ansible_dryrun.disabled = false;
+          }
+        });
+
+        const btn = document.createElement('button');
+        btn.className = 'footer-btn';
+        btn.textContent = 'старт';
+
+        btn.addEventListener('click', async () => {
+          const enabled = Object.entries(deps)
+            .filter(([_, d]) => d.enabled)
+            .map(([name]) => name);
+
+          if (!enabled.length) {
+            alert(`"${projectName}": нет выбранных сервисов`);
+            return;
+          }
+
+          try {
+            const projectType = config[projectName].type || 'docker';
+            const endpoint = projectType === 'ansible' 
+              ? `/api/ansible/run/${projectName}`
+              : `/api/docker/run/${projectName}`;
+
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({ services: enabled })
+            });
+
+            if (!response.ok) {
+              const errorText = await response.text();
+              throw new Error(errorText || `Ошибка сервера: ${response.status}`);
+            }
+
+            await saveProjectConfig(projectName, config[projectName]);
+            const result = await response.json();
+
+            let msg;
+            if (result.status === 'error' || result.returncode !== 0) {
+              msg = `❌ Ansible завершился с ошибкой\n\n${result.message}\n\nReturn code: ${result.returncode}`;
+            } else {
+              msg = `✅ Ansible выполнен успешно\nСервисы: ${enabled.join(', ')}`;
+            }
+
+            alert(msg);
+          } catch (e) {
+            alert('Ошибка запуска: ' + e.message);
+          }
+        });
+
+      
+        const btn_ping = document.createElement('button');
+        btn_ping.className = 'footer-btn';
+        btn_ping.textContent = 'Ping host';
+
+        btn_ping.addEventListener('click', async () => {
+          try {
+            const response = await fetch(`/api/ansible/ping/${projectName}`);
+            if (!response.ok) {
+              throw new Error('Ошибка ping');
+            }
+
+            const data = await response.json();
+
+            if (data.reachable) {
+              alert(`✅ ${data.host} доступен`);
+            } else {
+              alert(`❌ ${data.host} недоступен\n\n${data.message}`);
+            }
+          } catch (e) {
+            alert('Ошибка ping: ' + e.message);
+          }
+        });
+
+        const btn_check = document.createElement('button');
+        btn_check.className = 'footer-btn';
+        btn_check.textContent = 'check';
+        btn_check.style.backgroundColor = '#795548';
+
+        btn_check.addEventListener('click', async () => {
+
+          const enabled = Object.entries(deps)
+            .filter(([_, d]) => d.enabled)
+            .map(([name]) => name);
+
+          if (!enabled.length) {
+            alert('Нет выбранных сервисов');
+            return;
+          }
+
+          btn_check.textContent = '⏳ Проверка...';
+          btn_check.disabled = true;
+
+          try {
+            const response = await fetch(`/api/docker/check/${projectName}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ services: enabled })
+            });
+
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status}`);
+            }
+
+            const data = await response.json();
+            const services = data.services || {};
+
+            let msg = `====== DOCKER HEALTH CHECK ======\n\n`;
+            msg += `Project: ${projectName}\n\n`;
+
+            if (!Object.keys(services).length) {
+              msg += 'Нет данных по сервисам\n';
+            }
+
+            for (const [srv, s] of Object.entries(services)) {
+              const icon = s.status ? '🟢' : '🔴';
+
+              msg += `${icon} ${srv}\n`;
+              msg += `   • Status: ${s.status ? 'OK' : 'FAIL'}\n`;
+              msg += `   • State: ${s.state || 'unknown'}\n`;
+              msg += `   • Health: ${s.health || 'unknown'}\n`;
+
+              if (s.msg) {
+                msg += `   • Msg: ${s.msg}\n`;
+              }
+
+              if (s.tcp) {
+                msg += `   • TCP: ${s.tcp.status ? 'OK' : 'FAIL'} (${s.tcp.code || '-'})\n`;
+              }
+
+              if (s.http) {
+                msg += `   • HTTP: ${s.http.status ? 'OK' : 'FAIL'} (${s.http.code || '-'})\n`;
+              }
+
+              msg += `   • Container exists: ${s.container_exists ? 'YES' : 'NO'}\n`;
+              msg += `   • Image exists: ${s.image_exists ? 'YES' : 'NO'}\n`;
+
+              if (s.stats) {
+                if (s.stats) {
+                  const cpu = Number(s.stats.cpu || 0);
+                  const mem = Number(s.stats.mem || 0);
+
+                  const cpuWarn = cpu > 80 ? '⚠️' : '';
+                  const memWarn = mem > 80 ? '⚠️' : '';
+
+                  msg += `   • CPU: ${cpu.toFixed(1)}% ${cpuWarn}\n`;
+                  msg += `   • Memory: ${mem.toFixed(1)}% ${memWarn}\n`;
+                }
+
+              }
+
+              if (s.volume) {
+                msg += `   • Volume: ${s.volume.status ? 'OK' : 'FAIL'} ${s.volume.msg ? `(${s.volume.msg})` : ''}\n`;
+              }
+
+              if (s.image_version) {
+
+                if (s.image_version.error) {
+                  msg += `   • Image version: ERROR (${s.image_version.error})\n`;
+
+                } else {
+                  msg += `   • Image: ${s.image_version.full || 'unknown'}\n`;
+                }
+
+              }
+
+
+              msg += '\n';
+            }
+
+
+            showDryRun(msg);
+
+          } catch (e) {
+            alert('Ошибка проверки: ' + e.message);
+          } finally {
+            btn_check.textContent = 'check';
+            btn_check.disabled = false;
+          }
+        });
+
+        const btn_ansible_check = document.createElement('button');
+        btn_ansible_check.className = 'footer-btn';
+        btn_ansible_check.textContent = 'check';
+        btn_ansible_check.style.backgroundColor = '#795548';
+
+        btn_ansible_check.addEventListener('click', async () => {
+          const enabled = Object.entries(deps)
+            .filter(([_, d]) => d.enabled)
+            .map(([name]) => name);
+
+          if (!enabled.length) {
+            alert('Нет выбранных сервисов');
+            return;
+          }
+
+          btn_ansible_check.textContent = '⏳ Проверка...';
+          btn_ansible_check.disabled = true;
+
+          try {
+            const response = await fetch(`/api/ansible/check/${projectName}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ services: enabled })
+            });
+
+            if (!response.ok) {
+              const errText = await response.text();
+              throw new Error(errText || `HTTP ${response.status}`);
+            }
+
+            const data = await response.json();
+
+            let msg = `====== ANSIBLE HEALTH CHECK ======\n\n`;
+            msg += `Project: ${data.project}\n`;
+            msg += `Status: ${data.status}\n`;
+            msg += `Health score: ${data.health_score}\n\n`;
+
+            if (data.resources) {
+              const r = data.resources;
+              msg += `🖥 HOST RESOURCES\n`;
+
+              if (r.cpu_percent !== null) {
+                const cpuWarn = r.cpu_percent > 80 ? '⚠️' : '';
+                msg += `   • CPU: ${r.cpu_percent}% ${cpuWarn}\n`;
+              }
+              if (r.mem_percent !== null) {
+                const memWarn = r.mem_percent > 80 ? '⚠️' : '';
+                msg += `   • Memory: ${r.mem_percent}% ${memWarn}\n`;
+              }
+              if (r.mem_total_mb) {
+                msg += `   • RAM Used: ${r.mem_used_mb} / ${r.mem_total_mb} MB\n`;
+              }
+              if (r.swap_total_mb !== undefined) {
+                msg += `   • Swap Used: ${r.swap_used_mb} / ${r.swap_total_mb} MB\n`;
+              }
+              if (r.disk_free) msg += `   • Disk Free: ${r.disk_free}\n`;
+              if (r.load_avg) msg += `   • Load Average: ${r.load_avg}\n`;
+              if (r.os_version) msg += `   • OS Version: ${r.os_version}\n`;
+
+              msg += `\n`;
+            }
+
+            const services = data.services || {};
+            for (const [srv, s] of Object.entries(services)) {
+              let icon = '⚪';
+              if (s.status === 'OK') icon = '🟢';
+              if (s.status === 'WARN') icon = '🟡';
+              if (s.status === 'CRIT') icon = '🔴';
+              if (s.status === 'SKIPPED') icon = '⏭';
+
+              msg += `${icon} ${srv}\n`;
+              msg += `   • Status: ${s.status}\n`;
+
+              if (s.systemd !== null) {
+                msg += `   • systemd: ${s.systemd ? 'OK' : 'FAIL'}\n`;
+              }
+
+              if (s.systemd_details) {
+                const d = s.systemd_details;
+                for (const field of [
+                  "ActiveState",
+                  "SubState",
+                  "UnitFileState",
+                  "Result",
+                  "ExecMainStatus",
+                  "MainPID",
+                  "Restart",
+                  "Description"
+                ]) {
+                  if (d[field] !== undefined) {
+                    msg += `     - ${field}: ${d[field]}\n`;
+                  }
+                }
+              }
+
+              if (s.tcp !== null) msg += `   • TCP: ${s.tcp ? 'OK' : 'FAIL'}\n`;
+              if (s.port !== null) msg += `   • PORT: ${s.port ? 'LISTEN' : 'CLOSED'}\n`;
+              if (s.http !== null) msg += `   • HTTP: ${s.http ? 'OK' : 'FAIL'}\n`;
+
+              if (s.custom) {
+                const c = s.custom;
+                const cIcon = c.status ? 'OK' : 'FAIL';
+
+                msg += `   • CUSTOM: ${cIcon}\n`;
+
+                if (c.stdout) {
+                  msg += `     stdout:\n`;
+                  c.stdout.split('\n').forEach(line => {
+                    msg += `       ${line}\n`;
+                  });
+                }
+
+                if (c.stderr) {
+                  msg += `     stderr:\n`;
+                  c.stderr.split('\n').forEach(line => {
+                    msg += `       ${line}\n`;
+                  });
+                }
+
+                if (c.returncode !== undefined) {
+                  msg += `     return code: ${c.returncode}\n`;
+                }
+              }
+
+              msg += `\n`;
+            }
+
+            showDryRun(msg);
+
+          } catch (e) {
+            alert('Ошибка проверки: ' + e.message);
+          } finally {
+            btn_ansible_check.textContent = 'check';
+            btn_ansible_check.disabled = false;
+          }
+        });
+        
+        const btn_stop = document.createElement('button');
+        btn_stop.className = 'footer-btn';
+        btn_stop.textContent = 'стоп';
+
+        btn_stop.addEventListener('click', async () => {
+        const enabled = Object.entries(deps)
+          .filter(([_, d]) => d.enabled)
+          .map(([name]) => name);
+
+        try {
+          const projectType = config[projectName].type || 'docker';
+          const endpoint = projectType === 'ansible' 
+            ? `/api/ansible/stop/${projectName}`
+            : `/api/docker/stop/${projectName}`;
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ services: enabled })
+          });
+
+          if (!response.ok) {
+            const errorText = await response.text();
+            throw new Error(errorText || `Ошибка сервера: ${response.status}`);
+          }
+        
+          const deps = config[projectName].dependencies;
+          for (const service in deps) {
+            deps[service].enabled = false;
+          }
+          
+          const projectDiv = btn_stop.closest('.block');
+          projectDiv.querySelectorAll('.services input[type="checkbox"]').forEach(checkbox => {
+            checkbox.checked = false;
+          });
+          
+          const mainSwitch = projectDiv.querySelector('.switch[type="checkbox"]');
+          if (mainSwitch) {
+            mainSwitch.checked = false;
+          }
+          
+          await saveProjectConfig(projectName, config[projectName]);
+          const result = await response.json();
+          alert(result.message || 'Сервисы остановлены и конфиг сохранён');
+        } catch (e) {
+          alert('Ошибка остановки: ' + e.message);
+        }
+      });
+
+        const btn_logs = document.createElement('button');
+        btn_logs.className = 'footer-btn';
+        btn_logs.textContent = 'Логи';
+
+        btn_logs.addEventListener('click', async () => {
+          try {
+            const projectType = config[projectName].type || 'docker';
+            const endpoint = projectType === 'ansible' 
+              ? `/api/ansible/logs/${projectName}`
+              : `/api/docker/logs/${projectName}`;
+
+            const response = await fetch(endpoint);
+            if (!response.ok) {
+              const errorText = await response.text();
+              throw new Error(errorText || `Ошибка сервера: ${response.status}`);
+            }
+            
+            const logs = await response.text();
+            const logWindow = window.open('', '_blank');
+            logWindow.document.write(`<pre style="white-space: pre-wrap; word-wrap: break-word;">${logs}</pre>`);
+            logWindow.document.close();
+          } catch (e) {
+            alert('Ошибка получения логов: ' + e.message);
+          }
+        });
+
+        if (config[projectName].type === "docker") {
+            projectDiv.appendChild(btn);
+            projectDiv.appendChild(btn_stop);
+            projectDiv.appendChild(btn_check);
+            projectDiv.appendChild(btn_logs);
+            projectDiv.appendChild(btn_dryrun);   
+          }
+        if (config[projectName].type == "ansible-pull"){
+          projectDiv.appendChild(btn);
+          projectDiv.appendChild(btn_stop);
+          projectDiv.appendChild(btn_ansible_pull)
+        }
+        if (config[projectName].type === "ansible") {
+          projectDiv.appendChild(btn);
+          projectDiv.appendChild(btn_stop);
+          projectDiv.appendChild(btn_ping);
+          projectDiv.appendChild(btn_logs);
+          projectDiv.appendChild(btn_ansible_check);
+          projectDiv.appendChild(btn_ansible_dryrun);
+        }
+        container.appendChild(projectDiv);
+      }
+      document.getElementById('editConfigBtn').addEventListener('click', async () => {
+      const modal = document.getElementById('configModal');
+      const editor = document.getElementById('configEditor');
+
+      try {
+        const res = await fetch('/api/config');
+        const text = await res.text();
+        editor.value = text;
+      } catch (err) {
+        alert('Не удалось загрузить конфиг: ' + err.message);
+        return;
+      }
+
+      modal.classList.remove('hidden');
+    });
+
+    document.getElementById('configClose').addEventListener('click', () => {
+      document.getElementById('configModal').classList.add('hidden');
+    });
+
+    document.getElementById('saveConfigBtn').addEventListener('click', async () => {
+      const editor = document.getElementById('configEditor');
+      const modal = document.getElementById('configModal');
+
+      try {
+        const parsed = jsyaml.load(editor.value);
+        config = parsed; 
+
+        await saveConfig(); 
+
+        alert('Конфиг успешно сохранён');
+        modal.classList.add('hidden');
+        render(); 
+      } catch (err) {
+        alert('Ошибка сохранения или парсинга YAML: ' + err.message);
+      }
+    });
+      
+    }
+
+
+    document.addEventListener("DOMContentLoaded", () => {
+    const editor = document.getElementById("configEditor");
+
+    if (!editor) return;
+
+    editor.addEventListener("keydown", function (e) {
+      if (e.key === "Tab") {
+        e.preventDefault();
+
+        const start = this.selectionStart;
+        const end = this.selectionEnd;
+
+        this.value =
+          this.value.substring(0, start) +
+          "  " +
+          this.value.substring(end);
+
+        this.selectionStart = this.selectionEnd = start + 2;
+      }
+    });
+
+    editor.addEventListener("keydown", function (e) {
+      if (e.ctrlKey && e.key === "s") {
+        e.preventDefault();
+        document.getElementById("saveConfigBtn")?.click();
+      }
+    });
+  });
+
+    loadConfig();
+
+    
+
+  </script>
+<div id="dryrunModal" class="dryrun-modal hidden">
+
+  <div class="dryrun-content">
+
+    <div class="dryrun-header">
+      <span>как нибудь назвать</span>
+      <button id="dryrunClose">✖</button>
+    </div>
+
+    <pre id="dryrunOutput"></pre>
+
+  </div>
+
+</div>
+<button id="editConfigBtn" class="footer-btn">Редактировать конфиг</button>
+
+<div id="configModal" class="dryrun-modal hidden">
+  <div class="dryrun-content">
+    <div class="dryrun-header">
+      <span>Редактор конфигурации</span>
+      <button id="configClose">✖</button>
+    </div>
+    <textarea
+      id="configEditor"
+      spellcheck="false"
+      style="
+        width:100%;
+        flex: 1;
+        min-height: 0;
+        font-family: monospace;
+        background:#111;
+        color:#eee;
+        padding:10px;
+        border-radius:6px;
+        border:1px solid #333;
+        overflow-y: auto;
+      "
+    ></textarea>
+    <div style="margin-top: 10px; text-align: right;">
+      <button id="saveConfigBtn" class="footer-btn">Сохранить</button>
+    </div>
+  </div>
+</div>
+<div id="gitTokenModal" class="dryrun-modal hidden">
+  <div class="dryrun-content" style="max-width:400px;">
+
+    <div class="dryrun-header">
+      <span>Git Token</span>
+      <button id="gitTokenClose">X</button>
+    </div>
+
+    <div style="padding: 15px;">
+      <input
+        type="password"
+        id="gitTokenInput"
+        placeholder="Введите Git token"
+        style="
+          width:100%;
+          padding:10px;
+          border-radius:6px;
+          border:1px solid #333;
+          background:#111;
+          color:#fff;
+        "
+      >
+
+      <button
+        id="gitTokenSubmit"
+        class="footer-btn"
+        style="margin-top:15px; width:100%;"
+      >
+        Клонировать
+      </button>
+    </div>
+
+  </div>
+</div>
+</body>
+</html>
